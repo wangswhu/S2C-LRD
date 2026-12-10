@@ -72,7 +72,7 @@ class Tee(object):
     def write(self, obj):
         for f in self.files:
             f.write(obj)
-            f.flush()  # 确保实时写入文件
+            f.flush()
     def flush(self):
         for f in self.files:
             f.flush()

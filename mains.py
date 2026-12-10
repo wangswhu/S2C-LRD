@@ -461,8 +461,6 @@ def load_model_state_compatible(model, state_dict):
 
 
 def infer_saved_phase(saved_epoch, phase1_epochs):
-    # 注意：checkpoint["epoch"] 表示“已经完成的 epoch 数”
-    # 若 epoch <= phase1_epochs，则说明该 checkpoint 仍是 phase1 的优化器状态
     return "phase1" if saved_epoch <= phase1_epochs else "phase2"
 
 
@@ -474,12 +472,6 @@ def set_use_semantic_condition(model, enabled):
 
 
 def set_fixed_lr(optimizer, lr, controller_lr_ratio=1.0):
-    """
-    强制固定所有参数组的学习率。
-    作用：
-    1. 去掉余弦退火后，保证训练期间 lr 始终为指定值；
-    2. resume 时即使恢复了旧 optimizer state，也把 lr 覆盖回固定值。
-    """
     for param_group in optimizer.param_groups:
         if param_group.get("name") == "ssdr":
             param_group["lr"] = lr * controller_lr_ratio
@@ -488,12 +480,6 @@ def set_fixed_lr(optimizer, lr, controller_lr_ratio=1.0):
 
 
 def build_optimizer_and_scheduler(args, model, current_epoch):
-    """
-    固定学习率版本：
-    - Phase1 使用 args.learning_rate
-    - Phase2 也使用 args.learning_rate
-    - 不再使用 CosineAnnealingLR
-    """
     optimizer = Adam(
         get_trainable_param_groups(
             model,
@@ -505,7 +491,6 @@ def build_optimizer_and_scheduler(args, model, current_epoch):
     scheduler = None
     phase = "phase1" if current_epoch < args.phase1_epochs else "phase2"
 
-    # 再保险：显式固定 lr
     set_fixed_lr(optimizer, args.learning_rate, args.controller_lr_ratio)
 
     return optimizer, scheduler, phase
@@ -733,14 +718,12 @@ def train(args):
     )
 
     start_epoch = 0
-    # 分别记录 x2、x4、以及 x2/x4 平均 PSNR 的最优模型
     best_psnr_x2 = -1e9
     best_epoch_x2 = 0
     best_psnr_x4 = -1e9
     best_epoch_x4 = 0
     best_psnr_avg = -1e9
     best_epoch_avg = 0
-    # 兼容原有 checkpoint 字段：best_psnr / best_epoch 代表平均最优
     best_psnr = best_psnr_avg
     best_epoch = best_epoch_avg
     best_semantic_oa = -1e9
@@ -753,7 +736,6 @@ def train(args):
             checkpoint = torch.load(args.model_path, map_location='cpu', weights_only=False)
 
             start_epoch = checkpoint.get("epoch", 0)
-            # 兼容旧 checkpoint：如果没有 x2/x4/avg 字段，则用旧 best_psnr 初始化平均最优
             old_best_psnr = checkpoint.get("best_psnr", -1e9)
             old_best_epoch = checkpoint.get("best_epoch", 0)
             best_psnr_avg = checkpoint.get("best_psnr_avg", old_best_psnr)
@@ -785,17 +767,13 @@ def train(args):
     phase2_warmup_epochs = args.phase2_control_warmup_epochs
     print(f"===> Phase1={phase1_epochs}, Phase2 Warmup={phase2_warmup_epochs}")
 
-    # 先根据 start_epoch 设置当前阶段，再构建 optimizer/scheduler
     set_training_phase_for_model(model, current_epoch=start_epoch, phase1_epochs=phase1_epochs)
     optimizer, scheduler, target_phase = build_optimizer_and_scheduler(args, model, start_epoch)
 
-    # args.resume 时恢复 optimizer/scheduler
     if checkpoint is not None:
         saved_phase = checkpoint.get("saved_phase", infer_saved_phase(start_epoch, phase1_epochs))
         print(f"=> Checkpoint saved_phase={saved_phase}, resume_target_phase={target_phase}")
 
-        # 只有“checkpoint保存时所处阶段”和“resume后要继续训练的阶段”一致时，
-        # 才恢复 optimizer/scheduler 状态
         if saved_phase == target_phase:
             if checkpoint.get("optimizer", None) is not None:
                 try:
@@ -825,7 +803,6 @@ def train(args):
     for e in range(start_epoch, args.epochs):
         epoch_start_time = time.time()
 
-        # 若首次从 Phase1 切到 Phase2：先加载 Phase1 验证 OA 最优语义模型，再重建 Phase2 optimizer
         if e == phase1_epochs and not phase2_initialized_from_best_semantic:
             print("\n" + "=" * 70)
             print("===> SWITCH TO PHASE2")
@@ -849,7 +826,6 @@ def train(args):
         if e >= phase1_epochs:
             set_semantic_eval(model)
 
-        # 固定学习率：每个 epoch 开始前强制设置为 args.learning_rate
         set_fixed_lr(optimizer, args.learning_rate, args.controller_lr_ratio)
 
         current_phase = "Phase1" if e < phase1_epochs else "Phase2"
@@ -926,7 +902,6 @@ def train(args):
                 loss_msg = " | ".join([f"{k}={loss_dict[k]:.4f}" for k in log_keys if k in loss_dict])
                 print(f"Epoch[{e + 1}] Iter[{iteration + 1}/{len(train_loader)}] Total={loss.item():.4f} | {loss_msg}")
 
-        # 固定学习率版本：不再执行 scheduler.step()
         # if scheduler is not None and e >= phase1_epochs:
         #     scheduler.step()
 
@@ -964,7 +939,6 @@ def train(args):
                     f"(Epoch {best_semantic_epoch})"
                 )
             else:
-                # Phase2 验证：每 10 轮先完整验证 x2，再完整验证 x4
                 eval_indices_x2 = validate_fixed_scale(args, eval_set, eval_loader, model, scale=2)
                 current_psnr_x2 = eval_indices_x2['PSNR']
 
@@ -1125,10 +1099,6 @@ def validate_semantic(args, loader, model):
 
 
 def validate_fixed_scale(args, eval_set, loader, model, scale):
-    """
-    固定验证倍率：先把 eval_set 的 scale_range 临时改为 [scale, scale]，
-    使整个验证集全部使用同一个倍率，例如 x2 或 x4。
-    """
     original_scale_range = eval_set.scale_range
     original_round_scale = eval_set.round_scale
     original_current_scale_factor = getattr(eval_set, "current_scale_factor", None)
@@ -1176,10 +1146,8 @@ def save_checkpoint(args, model, optimizer, scheduler, epoch, best_psnr, best_ep
         "model": get_model_ref(model).state_dict(),
         "optimizer": optimizer.state_dict() if optimizer is not None else None,
         "scheduler": scheduler.state_dict() if scheduler is not None else None,
-        # 兼容原有字段：best_psnr / best_epoch 保存当前 checkpoint 对应的最优指标
         "best_psnr": best_psnr,
         "best_epoch": best_epoch,
-        # 新增字段：分别记录 x2、x4、平均 PSNR 的最优结果
         "best_psnr_x2": best_psnr_x2,
         "best_epoch_x2": best_epoch_x2,
         "best_psnr_x4": best_psnr_x4,
