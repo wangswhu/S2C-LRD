@@ -926,17 +926,9 @@ def s2clrd(dataset, latent_dim=120, denoiser_feats=256):
     model = None
     if dataset == 'chikusei':
         model = S2CLRD(in_channels=128, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=19)
-    elif dataset == 'gf5b':
-        model = S2CLRD(in_channels=150, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=19)
-    elif dataset == 'zy1f':
-        model = S2CLRD(in_channels=76, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=19)
-    elif dataset == 'houston':
-        model = S2CLRD(in_channels=50, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=20)
-    elif dataset == 'yilang':
-        model = S2CLRD(in_channels=28, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=11)
     elif dataset == 'pc':
         model = S2CLRD(in_channels=102, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=9)
-    elif dataset == 'xiongan':
+    elif dataset == 'MV':
         model = S2CLRD(in_channels=256, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=18)
     elif dataset == 'botswana':
         model = S2CLRD(in_channels=145, latent_dim=latent_dim, denoiser_feats=denoiser_feats, num_classes=14)
