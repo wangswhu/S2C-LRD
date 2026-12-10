@@ -56,10 +56,8 @@ and PLDR performs proxy-confidence-guided latent denoising reconstruction.
 """
 
 # =========================================================
-# 1. 扩散模型基础组件 (保持不变)
 # =========================================================
 class SinusoidalPosEmbed(nn.Module):
-    """扩散时间步的正弦位置编码"""
     def __init__(self, dim, scale=1.0):
         super().__init__()
         self.dim = dim
@@ -76,7 +74,6 @@ class SinusoidalPosEmbed(nn.Module):
 
 
 class DiscreteDDPMScheduler(nn.Module):
-    """DDPM 扩散调度器  负责计算扩散过程的噪声调度  前向扩散 反向去噪  速度目标计算等"""
     def __init__(self, num_train_timesteps=100, beta_start=0.0001, beta_end=0.02):
         super().__init__()
         self.num_train_timesteps = num_train_timesteps
@@ -108,38 +105,26 @@ class DiscreteDDPMScheduler(nn.Module):
         return (sqrt_alpha * x_t - x0_pred) / sqrt_sigma
 
     def p_sample(self, x_t, x0_pred, t, deterministic=True, noise=None):
-        """
-        从 x_t 采样到 x_{t-1}。
-
-        deterministic=True:
-            使用 DDIM eta=0 风格的确定性更新，推荐用于 SR 验证/测试。
-        deterministic=False:
-            使用标准 DDPM posterior 形式，可用于需要随机性的采样。
-        """
         view_shape = (-1,) + (1,) * (x_t.ndim - 1)
 
         alpha_bar_t = self.alphas_cumprod[t].view(view_shape)
 
-        # t == 0 时直接返回预测的 x0
         if t.min().item() == 0:
             return x0_pred
 
         alpha_bar_prev = self.alphas_cumprod[t - 1].view(view_shape)
 
-        # 根据 x_t 和 x0_pred 反推出 eps_pred
         eps_pred = (x_t - torch.sqrt(alpha_bar_t) * x0_pred) / torch.sqrt(
             torch.clamp(1.0 - alpha_bar_t, min=1e-8)
         )
 
         if deterministic:
-            # DDIM eta=0: 不额外注入随机噪声
             x_prev = (
                     torch.sqrt(alpha_bar_prev) * x0_pred
                     + torch.sqrt(torch.clamp(1.0 - alpha_bar_prev, min=1e-8)) * eps_pred
             )
             return x_prev
 
-        # 标准 DDPM posterior sampling
         if noise is None:
             noise = torch.randn_like(x_t)
 
@@ -158,18 +143,13 @@ class DiscreteDDPMScheduler(nn.Module):
         return mean + torch.sqrt(posterior_var) * noise
 
 def round_scale_interpolate(img, scale_factor):
-    # 获取原始尺寸
     _, _, h, w = img.shape
-    # 将 scale_factor 转换为 float 类型
     if isinstance(scale_factor, torch.Tensor):
         scale_factor = scale_factor.item()
-    # 计算新尺寸并四舍五入
     new_h = round(h * scale_factor)
     new_w = round(w * scale_factor)
-    # 使用计算后的尺寸进行插值
     return F.interpolate(img, size=(new_h, new_w), mode='bicubic', align_corners=False)
 
-# 轻量级自编码器 将图像映射到隐空间再重建
 class LightweightAutoencoder(nn.Module):
     """Shared lightweight encoder and decoder for the latent base and residual."""
     def __init__(self, in_channels, latent_channels):
@@ -189,7 +169,6 @@ class LightweightAutoencoder(nn.Module):
 
 
 # =========================================================
-# 2. 去噪器与解耦语义模块 (已修改)
 # =========================================================
 class LabelMappingHead(nn.Module):
     """Stage-I label-mapping head for semantic supervision of FCDSP."""
@@ -635,23 +614,18 @@ class S2CLRD(nn.Module):
         super().__init__()
         self.latent_dim = latent_dim
         self.denoiser_feats = denoiser_feats
-        # 语义条件开关：True  -> 使用冻结语义条件（当前默认版本）False -> 纯扩散对照版，不使用语义条件
         self.use_semantic_condition = True
 
-        # ==================== 解耦语义分支 ====================
         self.fcdsp = FCDSP(in_channels, semantic_dim=latent_dim)
         self.label_mapping_head = LabelMappingHead(sem_dim=latent_dim, num_classes=num_classes)
 
-        # ==================== 超分重建分支 ====================
         self.autoencoder = LightweightAutoencoder(in_channels, latent_dim)
         self.csps = CSPS(in_channels)
 
-        # ==================== 扩散模块 ====================
         self.timestep_embedding = SinusoidalPosEmbed(128)
         self.scale_embedding = FourierScaleEmbedding(128)
         self.scheduler = DiscreteDDPMScheduler()
 
-        # ==================== 条件融合模块 ====================
         self.condition_fusion_projection = nn.Conv2d(latent_dim * 3, latent_dim, 1, 1, 0)
         self.ssdr = SSDR(
             sem_dim=latent_dim,
@@ -666,7 +640,6 @@ class S2CLRD(nn.Module):
             nn.Sigmoid()
         )
 
-        # ==================== 扩散去噪主干 ====================
         self.pldr_denoiser = PLDRDenoiser(
             channels=latent_dim,
             time_dim=128,
@@ -681,11 +654,9 @@ class S2CLRD(nn.Module):
 
 
     # ---------------------------------------------------------
-    # 新增核心接口：设置训练状态
     # ---------------------------------------------------------
     def set_training_phase(self, current_epoch, phase1_epochs):
         if current_epoch < phase1_epochs:
-            # -------- Phase1: 只训练语义模块 --------
             self.fcdsp.set_freeze(False)
             self.fcdsp.train()
             self.label_mapping_head.train()
@@ -706,7 +677,6 @@ class S2CLRD(nn.Module):
                 p.requires_grad = False
 
         else:
-            # -------- Phase2: 冻结语义模块，只训练 SR 扩散模块 --------
             self.fcdsp.set_freeze(True)
             self.fcdsp.eval()
             self.label_mapping_head.eval()
@@ -727,17 +697,14 @@ class S2CLRD(nn.Module):
                 p.requires_grad = True
 
     # ---------------------------------------------------------
-    # 新增接口：阶段一专用前向传播 (高效)
     # ---------------------------------------------------------
     def set_semantic_condition(self, enabled: bool):
         self.use_semantic_condition = enabled
 
     def get_semantic_input(self, lr_patch, scale):
-        # 语义模块统一只吃 bicubic(LR)
         return round_scale_interpolate(lr_patch, scale)
 
     def forward_semantic_train(self, lr_patch, scale):
-        # Phase1: 正常训练语义模块
         x_sem = self.get_semantic_input(lr_patch, scale)
         z_semantic = self.fcdsp(x_sem)
         y_pred = self.label_mapping_head(z_semantic)
@@ -745,7 +712,6 @@ class S2CLRD(nn.Module):
 
     @torch.no_grad()
     def extract_frozen_semantic(self, lr_patch, scale):
-        # Phase2 / sample: 固定语义模块，只提特征，不回传梯度
         self.fcdsp.eval()
         self.label_mapping_head.eval()
 
@@ -839,20 +805,14 @@ class S2CLRD(nn.Module):
         return z0_res_pred * residual_gain * high_freq_gain
 
     # ---------------------------------------------------------
-    # 原有的完整前向传播 (用于阶段二训练)
     # ---------------------------------------------------------
     def forward(self, lr_patch, hr_patch, scale, t):
-        # 0. 准备低频基底特征
         lms = round_scale_interpolate(lr_patch, scale)
         lms_ae = self.autoencoder.encode(lms)
 
-        # 1. SR 主支路保持原来的上采样模块，不变
         sr_proxy_pixel = self.csps(lr_patch, scale)
         z_proxy = self.autoencoder.encode(sr_proxy_pixel)
 
-        # 2. 语义条件可切换：
-        #    True  -> 使用冻结语义条件
-        #    False -> 使用全零语义占位，做纯扩散对照实验
         if self.use_semantic_condition:
             _, z_semantic = self.extract_frozen_semantic(lr_patch, scale)
         else:
@@ -862,29 +822,22 @@ class S2CLRD(nn.Module):
 
         y_pred = None
 
-        # 3. HR 编码
         z0_hr_gt_absolute = self.autoencoder.encode(hr_patch)
         hr_ae_recon = self.autoencoder.decode(z0_hr_gt_absolute)
 
-        # 4. 计算隐空间高频残差
         z0_hr_res = (z0_hr_gt_absolute - lms_ae) * control["high_freq_gate"]
 
-        # 5. 前向扩散（对残差加噪）
         z_t, noise, sigma = self.q_sample_semantic_controlled(z0_hr_res, t, control)
 
-        # 6. 条件融合
         t_emb = self.timestep_embedding(t) + control["time_bias"]
         z_input = self.pldr_prior_conditioning(z_t, z_proxy, z_semantic, control, proxy_confidence)
 
-        # 7. 去噪
         z0_res_pred = self.pldr_denoiser(z_input, t_emb)
         z0_res_pred = self.pldr_residual_refinement(z0_res_pred, control, proxy_confidence)
 
-        # 8. Velocity 目标
         v_target = self.get_controlled_velocity_target(z0_hr_res, noise, t, sigma)
         v_pred = self.predict_controlled_velocity_from_x0(z_t, z0_res_pred, t, sigma)
 
-        # 9. 解码重建
         z0_absolute_pred = z0_res_pred + lms_ae
         hr_img_pred = self.autoencoder.decode(z0_absolute_pred)
 
@@ -902,35 +855,23 @@ class S2CLRD(nn.Module):
         }
 
     # ---------------------------------------------------------
-    # 推理采样 (保持不变)
     # ---------------------------------------------------------
     @torch.no_grad()
     def sample(self, lr_patch, scale, num_steps=100, deterministic=True):
-        """
-        推理采样。
-        deterministic=True:
-            推荐默认值，使用确定性 DDIM 采样，适合 PSNR/SSIM/SAM 评价。
-        deterministic=False:
-            使用随机 DDPM posterior 采样。
-        """
         B = lr_patch.size(0)
         device = lr_patch.device
 
-        # 0. 准备低频基底特征
         lms = round_scale_interpolate(lr_patch, scale)
         lms_ae = self.autoencoder.encode(lms)
 
-        # 1. SR proxy 条件
         sr_proxy_pixel = self.csps(lr_patch, scale)
         z_proxy = self.autoencoder.encode(sr_proxy_pixel)
 
-        # 2. 固定语义条件
         if self.use_semantic_condition:
             _, z_semantic = self.extract_frozen_semantic(lr_patch, scale)
         else:
             z_semantic = torch.zeros_like(z_proxy)
 
-        # 3. 初始化隐空间残差噪声
         _, _, HR_H, HR_W = lms_ae.shape
         z_t = torch.randn(
             B,
@@ -940,8 +881,6 @@ class S2CLRD(nn.Module):
             device=device
         )
 
-        # 4. 采样步数映射
-        # 如果 num_steps < 训练扩散步数，则均匀跳步采样
         total_steps = self.scheduler.num_train_timesteps
 
         if num_steps >= total_steps:
@@ -954,7 +893,6 @@ class S2CLRD(nn.Module):
                 device=device
             ).long().tolist()
 
-        # 去重，防止小步数时重复 timestep
         timesteps = sorted(list(set(timesteps)), reverse=True)
         control = self.get_diffusion_control(z_semantic, scale)
         proxy_confidence = self.get_proxy_confidence(z_proxy, z_semantic)
@@ -976,7 +914,6 @@ class S2CLRD(nn.Module):
                 deterministic=deterministic
             )
 
-        # 5. 残差隐变量 + 低频基底，再解码
         z0_absolute_final = z_t + lms_ae
         hr_img = self.autoencoder.decode(z0_absolute_final)
 
@@ -984,7 +921,6 @@ class S2CLRD(nn.Module):
 
 
 # =========================================================
-# 5. 数据集适配函数 (保持不变)
 # =========================================================
 def s2clrd(dataset, latent_dim=120, denoiser_feats=256):
     model = None
@@ -1008,7 +944,6 @@ def s2clrd(dataset, latent_dim=120, denoiser_feats=256):
 
 
 # =========================================================
-# 6. 完整推理复杂度统计
 # =========================================================
 class _FullDDIMInferenceWrapper(nn.Module):
     """Expose the complete deterministic DDIM sampling path to THOP."""
@@ -1029,20 +964,9 @@ class _FullDDIMInferenceWrapper(nn.Module):
 
 
 if __name__ == "__main__":
-    """
-    统计 Chikusei 数据集在 scale=4 时的参数量与完整推理 FLOPs。
-
-    说明：
-    1) 参数量单位为 M。
-    2) FLOPs 单位为 G，统计完整的 100 步确定性 DDIM 推理路径。
-    3) 默认输入 LR patch 为 32×32；scale=4 时，对应 HR patch 为 128×128。
-       如果你的论文/实验统一使用其他 patch size，只需要修改 H、W 即可。
-    4) THOP 可能遗漏自定义算子、插值和部分函数式操作；所有方法比较时应统一口径。
-    """
     import warnings
 
     # ---------------------------------------------------------
-    # 1. 设备配置
     # ---------------------------------------------------------
     if torch.cuda.is_available():
         device = torch.device("cuda:0")
@@ -1051,7 +975,6 @@ if __name__ == "__main__":
         device = torch.device("cpu")
 
     # ---------------------------------------------------------
-    # 2. Chikusei + scale=4 配置
     # ---------------------------------------------------------
     dataset = "chikusei"
     scale = 4
@@ -1064,7 +987,6 @@ if __name__ == "__main__":
     lr = torch.randn(B, C, H, W, device=device)
 
     # ---------------------------------------------------------
-    # 3. 参数量统计，单位 M
     # ---------------------------------------------------------
     total_params = sum(p.numel() for p in model.parameters())
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -1072,7 +994,6 @@ if __name__ == "__main__":
     trainable_params_m = trainable_params / 1e6
 
     # ---------------------------------------------------------
-    # 4. FLOPs 统计，单位 G
     # ---------------------------------------------------------
     try:
         from thop import profile
@@ -1081,14 +1002,12 @@ if __name__ == "__main__":
             "未安装 thop，无法统计 FLOPs。请先运行：pip install thop"
         ) from exc
 
-    # 包装 sample()，使 THOP 累计一次条件准备、100 次去噪和一次最终解码。
     inference_model = _FullDDIMInferenceWrapper(
         model=model,
         scale=scale,
         num_steps=num_steps,
     ).eval()
 
-    # THOP 对部分自定义算子、插值和函数式操作可能不会完整统计。
     with torch.no_grad():
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
