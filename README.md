@@ -1,6 +1,6 @@
 # S²C-LRD
 
-Official implementation of **S2C-LRD: Scale-semantic-controlled Latent Residual Diffusion Network for Arbitrary-scale Hyperspectral Image Super-resolution**, published in *Information Fusion* (2026).
+Official implementation of **S²C-LRD: Scale-semantic-controlled Latent Residual Diffusion Network for Arbitrary-scale Hyperspectral Image Super-resolution**, published in *Information Fusion* (2026).
 
 [Paper](https://doi.org/10.1016/j.inffus.2026.105060)
 
