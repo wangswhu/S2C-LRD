@@ -1,0 +1,10 @@
+# Core environment used for CUDA smoke tests: Python 3.10, PyTorch 2.1.1+cu118.
+# Install the CUDA build of PyTorch and a compatible Mamba backend first.
+torch==2.1.1
+numpy==1.26.4
+scipy==1.15.3
+scikit-image==0.24.0
+einops==0.8.2
+mamba-ssm==1.1.3
+# Optional standalone MAC profiling: pip install thop
+# timm is optional: a native PyTorch stochastic-depth implementation is provided.
