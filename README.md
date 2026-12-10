@@ -19,7 +19,7 @@ Mamba requires a compatible CUDA/PyTorch build and CUDA build tools when compile
 
 ## Data
 
-Supported datasets: Chikusei (`chikusei`), Pavia Center (`pc`), Matiwan Village (`mv` or `xiongan`), and Botswana (`botswana`).
+Supported datasets: Chikusei, Pavia Center, Matiwan Village, and Botswana.
 
 Prepare `.mat` files in separate `train`, `val`, and `test` directories:
 
