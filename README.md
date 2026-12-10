@@ -17,16 +17,6 @@ pip install -r requirements.txt --no-build-isolation
 
 Mamba requires a compatible CUDA/PyTorch build and CUDA build tools when compiled from source.
 
-## Data
-
-Supported datasets: Chikusei, Pavia Center, Matiwan Village, and Botswana.
-
-Prepare `.mat` files in separate `train`, `val`, and `test` directories:
-
-- `gt`: normalized HR hyperspectral image of shape `H × W × C`, with values in `[0, 1]`.
-- `seg`: semantic labels of shape `H × W`, required for stage-I training and validation. Labels are `1` to `K`; `0` denotes ignored pixels. Semantic labels are not required for testing.
-
-LR inputs are generated online from `gt` using bicubic downsampling.
 
 ## Training
 
